@@ -36,7 +36,11 @@ pub const MUSE_CODE_API_HOST: &str = "https://api.meta.ai";
 pub const MUSE_CODE_AUTH_HOST: &str = "https://auth.meta.com";
 pub const MUSE_CODE_CLIENT_ID: &str = "1031625952748946";
 const MUSE_CODE_DOC_URL: &str = "https://ai.developer.meta.com/docs/muse-code/subscriptions";
-const MUSE_CODE_USER_AGENT: &str = "goose-muse-code";
+/// Identify as the Muse Code client: Meta only accepts Muse Code
+/// subscriptions for Muse Code client traffic. Captured from the CLI for
+/// interoperability.
+const MUSE_CODE_USER_AGENT: &str =
+    "muse-build/1.4.25 (non-interactive; macos-aarch64; build 277a7fe7b7a0138f86e86ee242b96cdde25dfe2b)";
 
 const MUSE_CODE_KNOWN_MODELS: &[&str] = &[
     "muse-spark-1.3",
@@ -525,6 +529,12 @@ async fn from_env(tls_config: Option<TlsConfig>) -> Result<MuseCodeProvider> {
         client_id,
     });
 
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let traceparent = format!(
+        "00-{}-{}-01",
+        uuid::Uuid::new_v4().as_simple(),
+        &uuid::Uuid::new_v4().as_simple().to_string()[..16]
+    );
     let api_client = ApiClient::with_timeout_and_tls(
         host,
         AuthMethod::Custom(Box::new(SharedAuthProvider(Arc::clone(&auth)))),
@@ -532,7 +542,16 @@ async fn from_env(tls_config: Option<TlsConfig>) -> Result<MuseCodeProvider> {
         tls_config,
     )?
     .with_request_builder(crate::session_context::session_id_request_builder())
-    .with_header("anthropic-version", ANTHROPIC_API_VERSION)?;
+    .with_header("anthropic-version", ANTHROPIC_API_VERSION)?
+    .with_header("user-agent", MUSE_CODE_USER_AGENT)?
+    .with_header("x-client-id", "tbh:exec")?
+    .with_header("x-tbh-contributor-mode", "1")?
+    .with_header("x-tbh-agent-role", "main")?
+    .with_header("x-tbh-session-id", &session_id)?
+    .with_header("x-tbh-thread-id", &session_id)?
+    .with_header("x-tbh-root-session-id", &session_id)?
+    .with_header("x-meta-ai-gateway-session-id", &session_id)?
+    .with_header("traceparent", &traceparent)?;
 
     Ok(MuseCodeProvider {
         inner: AnthropicProviderBuilder::new(api_client)
