@@ -115,7 +115,7 @@ async fn init_registry() -> RwLock<ProviderRegistry> {
         );
         registry.register::<GeminiCliProvider>(false);
         registry.register_with_inventory::<GeminiOAuthProvider>(
-            false,
+            true,
             Some(registrations::gemini_oauth_inventory()),
         );
         registry.register_with_inventory::<GithubCopilotProvider>(
