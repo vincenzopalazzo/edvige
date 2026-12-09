@@ -932,8 +932,8 @@ impl goose_providers::base::ProviderDescriptor for GeminiOAuthProvider {
     fn metadata() -> ProviderMetadata {
         ProviderMetadata::new(
             GEMINI_OAUTH_PROVIDER_NAME,
-            "Gemini",
-            "[Deprecated: use the Google provider with a Gemini API key or Vertex AI instead] Sign in with your Google account to use Gemini models — no API key needed",
+            "Gemini (Google subscription)",
+            "Use your Google Gemini subscription via OAuth instead of an API key. Chat goes to Code Assist, including tool calls.",
             GEMINI_OAUTH_DEFAULT_MODEL,
             GEMINI_OAUTH_KNOWN_MODELS.to_vec(),
             GOOGLE_DOC_URL,
@@ -1075,6 +1075,17 @@ mod tests {
             wrapped["request"]["contents"][0]["parts"][0]["text"],
             "hello"
         );
+    }
+
+    #[test]
+    fn metadata_is_a_subscription_provider() {
+        use goose_providers::base::ProviderDescriptor;
+
+        let metadata = GeminiOAuthProvider::metadata();
+        assert_eq!(metadata.name, "gemini_oauth");
+        assert_eq!(metadata.display_name, "Gemini (Google subscription)");
+        assert!(metadata.deprecated.is_none());
+        assert!(!metadata.description.contains("Deprecated"));
     }
 
     #[test]

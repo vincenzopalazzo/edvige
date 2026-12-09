@@ -49,7 +49,7 @@ The recommended model is `gpt-5.3-codex`, which is the default. You can also sel
 
 ## Gemini — via OAuth
 
-If you have a Google account with Gemini access, the `Gemini` (`gemini_oauth`) provider lets you use goose with your existing account. Just pick Gemini when setting up goose for the first time (or changing providers).
+If you have a Google account with Gemini access, the `Gemini (Google subscription)` (`gemini_oauth`) provider lets you use goose with your existing account. Just pick it when setting up goose for the first time (or changing providers).
 
 The first time you run it, goose will open a browser window for you to sign in with your Google account. After that, your session is cached locally.
 

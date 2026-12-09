@@ -215,7 +215,7 @@ pub fn chatgpt_codex_inventory() -> InventoryRegistration {
 
 pub fn gemini_oauth_inventory() -> InventoryRegistration {
     InventoryRegistration {
-        supports_refresh: false,
+        supports_refresh: true,
         identity: default_inventory_identity_resolver(),
         configured: None,
     }
@@ -302,6 +302,7 @@ mod tests {
         let _guard = env_lock::lock_env([("GOOSE_PATH_ROOT", Some(root_path.as_str()))]);
 
         let registration = gemini_oauth_inventory();
+        assert!(registration.supports_refresh);
         let configured = registration
             .configured
             .expect("Gemini OAuth should define configured resolver");
