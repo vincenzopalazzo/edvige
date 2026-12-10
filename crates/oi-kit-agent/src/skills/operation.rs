@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
+use goose_acp_types::custom_requests::{SourceEntry, SourceType};
 use oi_kit_provider_types::conversation::message::{Message, ToolRequest};
 use oi_kit_provider_types::conversation::Conversation;
 use oi_kit_provider_types::maybe_send::{MaybeSend, MaybeSync};
@@ -13,7 +14,7 @@ use rmcp::model::{CallToolResult, ContentBlock, JsonObject, Tool};
 use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
 
-use super::{loaded_skill_context, skill_content_with_args, Skill, SkillKind};
+use super::{loaded_skill_context, skill_content_with_args};
 use crate::command::Command;
 use crate::operation::{
     applied, messages_since_kickoff, not_applicable, yielded_with, ConversationEffect, Emitter,
@@ -26,10 +27,14 @@ pub const LOAD_SKILL_TOOL_NAME: &str = "load_skill";
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 pub trait SkillSource<S>: MaybeSend + MaybeSync {
-    async fn skills(&self, session: &S) -> Result<Vec<Skill>>;
+    async fn skills(&self, session: &S) -> Result<Vec<SourceEntry>>;
 
     /// `relative_path` is one of `skill.supporting_files`, relative to `skill.path`.
-    async fn read_supporting_file(&self, skill: &Skill, relative_path: &Path) -> Result<String>;
+    async fn read_supporting_file(
+        &self,
+        skill: &SourceEntry,
+        relative_path: &Path,
+    ) -> Result<String>;
 }
 
 pub struct SkillOperation<'a, S> {
@@ -50,26 +55,24 @@ impl<'a, S> SkillOperation<'a, S> {
         self
     }
 
-    async fn sorted_skills(&self, session: &S) -> Result<Vec<Skill>> {
-        let mut skills = self.source.skills(session).await?;
-        skills.sort_by(|a, b| (&a.name, &a.path).cmp(&(&b.name, &b.path)));
-        Ok(skills)
+    pub(crate) async fn sorted_skills(&self, session: &S) -> Result<Vec<SourceEntry>> {
+        Ok(sorted(self.source.skills(session).await?))
     }
 
-    fn installed_skills(&self, skills: &[Skill]) -> String {
+    pub(crate) fn installed_skills(&self, skills: &[SourceEntry]) -> String {
         if skills.is_empty() {
             return self.no_skills_help.clone();
         }
         let mut output = format!("**Installed skills ({}):**\n\n", skills.len());
         for skill in skills {
-            let builtin = if skill.kind == SkillKind::Builtin {
-                " *(builtin)*"
-            } else {
-                ""
+            let label = match skill.source_type {
+                SourceType::BuiltinSkill => " *(builtin)*",
+                SourceType::McpSkill => " *(MCP)*",
+                _ => "",
             };
             output.push_str(&format!(
                 "- **{}**{}: {}\n",
-                skill.name, builtin, skill.description
+                skill.name, label, skill.description
             ));
         }
         output
@@ -118,7 +121,7 @@ impl<'a, S> SkillOperation<'a, S> {
 
     async fn load_supporting_file(
         &self,
-        skill: &Skill,
+        skill: &SourceEntry,
         name: &str,
         relative_path: &str,
     ) -> Result<String> {
@@ -155,12 +158,30 @@ impl<'a, S> SkillOperation<'a, S> {
 
 #[derive(Deserialize, JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
-struct LoadSkillParams {
+pub(crate) struct LoadSkillParams {
     /// Name of the skill to load. Use "skill-name/path" to load a supporting file.
-    name: String,
+    pub(crate) name: String,
     /// Optional arguments to provide when loading the skill.
     #[serde(default)]
-    args: Option<String>,
+    pub(crate) args: Option<String>,
+}
+
+pub(crate) fn sorted(mut skills: Vec<SourceEntry>) -> Vec<SourceEntry> {
+    skills.sort_by(|a, b| (&a.name, &a.path).cmp(&(&b.name, &b.path)));
+    skills
+}
+
+pub(crate) fn skills_prompt(skills: &[SourceEntry]) -> Vec<(String, String)> {
+    if skills.is_empty() {
+        return Vec::new();
+    }
+    let mut instructions = String::from(
+        "# Skills\n\nYou have these skills at your disposal. Load one when it can help with the task or when the user asks for it:",
+    );
+    for skill in skills {
+        instructions.push_str(&format!("\n- {}: {}", skill.name, skill.description));
+    }
+    vec![("skills".to_string(), instructions)]
 }
 
 fn load_skill_tool() -> Tool {
@@ -173,7 +194,7 @@ fn load_skill_tool() -> Tool {
     )
 }
 
-fn pending_load_skill_calls(messages: &[Message]) -> Vec<&ToolRequest> {
+pub(crate) fn pending_load_skill_calls(messages: &[Message]) -> Vec<&ToolRequest> {
     pending_tool_requests(messages)
         .filter(|request| {
             request
@@ -206,7 +227,7 @@ fn hide_kickoff_from_agent(message_id: String) -> ConversationEffect {
     }
 }
 
-fn command_response<E>(
+pub(crate) fn command_response<E>(
     conversation: &Conversation,
     text: String,
     emit: &Emitter,
@@ -228,7 +249,7 @@ where
 }
 
 fn run_skill_command<E>(
-    skill: &Skill,
+    skill: &SourceEntry,
     arguments: &str,
     conversation: &Conversation,
     emit: &Emitter,
@@ -308,17 +329,7 @@ where
         session: &S,
         _conversation: &Conversation,
     ) -> Result<Vec<(String, String)>> {
-        let skills = self.sorted_skills(session).await?;
-        if skills.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut instructions = String::from(
-            "# Skills\n\nYou have these skills at your disposal. Load one when it can help with the task or when the user asks for it:",
-        );
-        for skill in skills {
-            instructions.push_str(&format!("\n- {}: {}", skill.name, skill.description));
-        }
-        Ok(vec![("skills".to_string(), instructions)])
+        Ok(skills_prompt(&self.sorted_skills(session).await?))
     }
 
     async fn run(
