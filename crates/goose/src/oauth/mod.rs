@@ -355,7 +355,7 @@ enum StoredGrantUse {
     Reauthorize,
 }
 
-fn stored_access_token(stored: &StoredCredentials) -> Option<&str> {
+fn grant_access_token(stored: &StoredCredentials) -> Option<&str> {
     stored
         .token_response
         .as_ref()
@@ -397,7 +397,7 @@ fn stored_grant_use(
         if rejected
             .refused_tokens
             .iter()
-            .any(|token| Some(token.as_str()) == stored_access_token(stored))
+            .any(|token| Some(token.as_str()) == grant_access_token(stored))
         {
             return StoredGrantUse::Reauthorize;
         }
