@@ -830,6 +830,7 @@ impl ToolApproval<()> for AllowAll {
         _session: &(),
         _request: &ToolRequest,
         permission: &Permission,
+        _metadata: Option<&serde_json::Value>,
     ) -> Result<()> {
         self.told.lock().unwrap().push(permission.clone());
         Ok(())

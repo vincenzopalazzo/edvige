@@ -19,7 +19,7 @@ use crate::sources::parse_frontmatter;
 use agent_client_protocol::Error;
 use anyhow::Result;
 use goose_acp_types::custom_requests::{SourceEntry, SourceType};
-use oi_kit_agent::skills::{Skill, SkillKind, SkillRoot};
+use oi_kit_agent::skills::SkillRoot;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -111,27 +111,31 @@ const GOOSE_DOCS_ROOT_PLACEHOLDER: &str = "{{GOOSE_DOCS_ROOT}}";
 /// `goose-doc-guide` skill with the resolved docs root. Resolution is
 /// deterministic: the configured `GOOSE_DOCS_ROOT` if set, otherwise the
 /// canonical online docs root.
-fn resolve_docs_root_placeholder(skill: &Skill, content: &str, docs_root: &str) -> String {
-    if skill.name != "goose-doc-guide" || skill.kind != SkillKind::Builtin {
+fn resolve_docs_root_placeholder(skill: &SourceEntry, content: &str, docs_root: &str) -> String {
+    if skill.name != "goose-doc-guide" || skill.source_type != SourceType::BuiltinSkill {
         return content.to_string();
     }
 
     content.replace(GOOSE_DOCS_ROOT_PLACEHOLDER, docs_root)
 }
 
-pub fn skills_for_session(working_dir: &Path) -> Result<Vec<Skill>> {
+pub fn skills_for_session(working_dir: &Path) -> Result<Vec<SourceEntry>> {
     let docs_root = Config::global()
         .get_goose_docs_root()?
         .unwrap_or_else(|| DEFAULT_GOOSE_DOCS_ROOT.to_string());
-    Ok(
-        discover_skills_with_config(Some(working_dir), Config::global())
-            .into_iter()
-            .map(|mut skill| {
-                skill.content = resolve_docs_root_placeholder(&skill, &skill.content, &docs_root);
-                skill
-            })
-            .collect(),
-    )
+    Ok(discover_skills(Some(working_dir))
+        .into_iter()
+        .filter(|skill| {
+            matches!(
+                skill.source_type,
+                SourceType::Skill | SourceType::BuiltinSkill
+            )
+        })
+        .map(|mut skill| {
+            skill.content = resolve_docs_root_placeholder(&skill, &skill.content, &docs_root);
+            skill
+        })
+        .collect())
 }
 
 pub fn skill_argument_hint(skill: &SourceEntry) -> Option<String> {
@@ -391,7 +395,12 @@ fn all_skill_dirs_with_config(working_dir: Option<&Path>, config: &Config) -> Ve
     dirs
 }
 
-fn parse_builtin_skill(content: &str) -> Option<Skill> {
+fn parse_skill_content(
+    content: &str,
+    path: &Path,
+    global: bool,
+    writable: bool,
+) -> Option<SourceEntry> {
     let (metadata, body): (SkillFrontmatter, String) = match parse_frontmatter(content) {
         Ok(Some(parsed)) => parsed,
         Ok(None) => return None,
@@ -404,7 +413,10 @@ fn parse_builtin_skill(content: &str) -> Option<Skill> {
     let name = match metadata.name.filter(|n| !n.is_empty()) {
         Some(n) => n,
         None => {
-            warn!("Built-in skill is missing a required 'name' in frontmatter, skipping");
+            warn!(
+                "Skill at '{}' is missing a required 'name' in frontmatter, skipping",
+                path.display()
+            );
             return None;
         }
     };
@@ -414,14 +426,14 @@ fn parse_builtin_skill(content: &str) -> Option<Skill> {
         return None;
     }
 
-    Some(Skill {
-        kind: SkillKind::Builtin,
-        path: format!("builtin://skills/{name}"),
+    Some(SourceEntry {
+        source_type: SourceType::Skill,
         name,
         description: metadata.description,
         content: body,
-        global: true,
-        writable: true,
+        path: path.to_string_lossy().into_owned(),
+        global,
+        writable,
         supporting_files: Vec::new(),
         properties: metadata.metadata,
     })
@@ -432,29 +444,9 @@ fn parse_builtin_skill(content: &str) -> Option<Skill> {
 /// found in (or `true` for built-ins).
 pub fn discover_skills(working_dir: Option<&Path>) -> Vec<SourceEntry> {
     discover_skills_with_config(working_dir, Config::global())
-        .into_iter()
-        .map(skill_source_entry)
-        .collect()
 }
 
-fn skill_source_entry(skill: Skill) -> SourceEntry {
-    SourceEntry {
-        source_type: match skill.kind {
-            SkillKind::Filesystem => SourceType::Skill,
-            SkillKind::Builtin => SourceType::BuiltinSkill,
-        },
-        name: skill.name,
-        description: skill.description,
-        content: skill.content,
-        path: skill.path,
-        global: skill.global,
-        writable: skill.writable,
-        supporting_files: skill.supporting_files,
-        properties: skill.properties,
-    }
-}
-
-fn discover_skills_with_config(working_dir: Option<&Path>, config: &Config) -> Vec<Skill> {
+fn discover_skills_with_config(working_dir: Option<&Path>, config: &Config) -> Vec<SourceEntry> {
     let roots = all_skill_dirs_with_config(working_dir, config)
         .into_iter()
         .map(|dir| SkillRoot {
@@ -467,9 +459,15 @@ fn discover_skills_with_config(working_dir: Option<&Path>, config: &Config) -> V
     let mut seen: HashSet<_> = sources.iter().map(|source| source.name.clone()).collect();
 
     for content in builtin::get_all() {
-        if let Some(skill) = parse_builtin_skill(content) {
-            if seen.insert(skill.name.clone()) {
-                sources.push(skill);
+        if let Some(source) = parse_skill_content(content, &PathBuf::new(), true, true) {
+            if !seen.contains(&source.name) {
+                seen.insert(source.name.clone());
+                let path = format!("builtin://skills/{}", source.name);
+                sources.push(SourceEntry {
+                    source_type: SourceType::BuiltinSkill,
+                    path,
+                    ..source
+                });
             }
         }
     }
@@ -525,15 +523,15 @@ mod tests {
         assert!(skill_dir.join("SKILL.md").is_file());
     }
 
-    fn assert_read_only_and_rejected_by_source_crud(skill: &Skill, skill_dir: &Path) {
+    fn assert_read_only_and_rejected_by_source_crud(skill: &SourceEntry, skill_dir: &Path) {
         assert!(!skill.global);
         assert!(!skill.writable);
         assert_path_rejected_by_source_crud(&skill.path, &skill.name, skill_dir);
     }
 
-    fn builtin_goose_doc_guide_skill() -> Skill {
-        Skill {
-            kind: SkillKind::Builtin,
+    fn builtin_goose_doc_guide_skill() -> SourceEntry {
+        SourceEntry {
+            source_type: SourceType::BuiltinSkill,
             name: "goose-doc-guide".to_string(),
             description: "Test docs skill".to_string(),
             content: "Docs root: {{GOOSE_DOCS_ROOT}}.".to_string(),
@@ -543,33 +541,6 @@ mod tests {
             supporting_files: Vec::new(),
             properties: HashMap::new(),
         }
-    }
-
-    #[test]
-    fn skill_source_entries_preserve_kind_and_metadata() {
-        let builtin = builtin_goose_doc_guide_skill();
-        let entry = skill_source_entry(builtin.clone());
-        assert_eq!(entry.source_type, SourceType::BuiltinSkill);
-        assert_eq!(entry.path, builtin.path);
-        assert_eq!(entry.content, builtin.content);
-        assert!(entry.global && entry.writable);
-
-        let skill = Skill {
-            kind: SkillKind::Filesystem,
-            path: "/skills/docs".into(),
-            supporting_files: vec!["/skills/docs/example.md".into()],
-            properties: HashMap::from([("arguments".into(), serde_json::json!(["topic"]))]),
-            global: false,
-            ..builtin
-        };
-        let entry = skill_source_entry(skill.clone());
-        assert_eq!(entry.source_type, SourceType::Skill);
-        assert_eq!(entry.name, skill.name);
-        assert_eq!(entry.description, skill.description);
-        assert_eq!(entry.path, skill.path);
-        assert_eq!(entry.supporting_files, skill.supporting_files);
-        assert_eq!(entry.properties, skill.properties);
-        assert!(!entry.global && entry.writable);
     }
 
     #[test]
@@ -585,7 +556,7 @@ mod tests {
     #[test]
     fn resolve_docs_root_placeholder_ignores_non_builtin_goose_doc_guide_skills() {
         let mut skill = builtin_goose_doc_guide_skill();
-        skill.kind = SkillKind::Filesystem;
+        skill.source_type = SourceType::Skill;
 
         let rendered = resolve_docs_root_placeholder(&skill, &skill.content, "/tmp/goose-docs");
 

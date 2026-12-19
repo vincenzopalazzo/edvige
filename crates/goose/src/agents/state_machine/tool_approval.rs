@@ -128,6 +128,20 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
         Ok(decisions)
     }
 
+    async fn prepare_confirmation(
+        &self,
+        session: &Session,
+        request: &ToolRequest,
+        call: &CallToolRequestParams,
+    ) -> Result<()> {
+        if call.name != "write" {
+            return Ok(());
+        }
+        let tools = ToolSnapshot::for_session(&self.tools, &self.services, &session.id).await?;
+        tools.prepare_write_approval(&request.id, call).await?;
+        Ok(())
+    }
+
     fn confirmation_arguments(
         &self,
         session: &Session,

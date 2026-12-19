@@ -231,7 +231,10 @@ impl<'a, S> ToolApprovalOperation<'a, S> {
                             prompt: Some(host_prompt),
                             metadata,
                         } => (format!("{gated}\n\n{host_prompt}"), metadata),
-                        ApprovalDecision::Ask { prompt: None, metadata } => (gated, metadata),
+                        ApprovalDecision::Ask {
+                            prompt: None,
+                            metadata,
+                        } => (gated, metadata),
                         _ => (gated, None),
                     };
                     let arguments =

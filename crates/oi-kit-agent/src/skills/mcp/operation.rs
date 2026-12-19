@@ -193,6 +193,14 @@ where
         params: &LoadSkillParams,
     ) -> Result<(Vec<ContentBlock>, Option<Activation>)> {
         let name = params.name.as_str();
+        if let Some((skill, None)) = requested_skill(catalog, name) {
+            if is_mcp_skill(skill) {
+                let manifest = fetch_manifest(lease, extension_of(skill)?, &skill.path).await?;
+                return self
+                    .activate(lease, manifest, &skill.name, params.args.as_deref())
+                    .await;
+            }
+        }
         // Files of an active skill keep the name they were linked under, even
         // when a later listing publishes the skill differently.
         if let Some((activation, path)) = activations
@@ -315,11 +323,23 @@ where
             let result = match loaded {
                 Ok((content, activation)) => {
                     if let Some(activation) = activation {
-                        let already_active = active.iter().any(|existing| {
+                        if let Some(existing) = active.iter_mut().find(|existing| {
                             existing.published_name == activation.published_name
                                 && existing.skill.uri == activation.skill.uri
-                        });
-                        if !already_active {
+                        }) {
+                            *existing = activation.clone();
+                            if let Some(entry) = catalog.iter_mut().find(|entry| {
+                                entry.path == activation.skill.uri
+                                    && entry
+                                        .properties
+                                        .get("mcpExtension")
+                                        .and_then(|value| value.as_str())
+                                        == Some(activation.skill.extension_name.as_str())
+                            }) {
+                                *entry =
+                                    source_entry(&activation.skill, &activation.published_name);
+                            }
+                        } else {
                             // Later loads in the batch are named against this one,
                             // so two skills never publish the same file links.
                             catalog

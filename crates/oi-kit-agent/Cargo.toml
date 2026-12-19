@@ -40,6 +40,7 @@ serde.workspace = true
 regex = { workspace = true, features = ["unicode-perl"] }
 jsonschema = { version = "0.62", default-features = false }
 indoc.workspace = true
+goose-acp-types = { version = "0.1.0-alpha.17", path = "../goose-acp-types", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 rmcp = { workspace = true, features = ["local"] }

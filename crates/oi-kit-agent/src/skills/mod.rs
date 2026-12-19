@@ -14,30 +14,10 @@ pub use operation::{SkillOperation, SkillSource, LOAD_SKILL_TOOL_NAME};
 
 use anyhow::Result;
 use arguments::apply_skill_arguments;
+use goose_acp_types::custom_requests::SourceEntry;
 use std::path::Path;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SkillKind {
-    Filesystem,
-    Builtin,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Skill {
-    pub kind: SkillKind,
-    pub name: String,
-    pub description: String,
-    pub content: String,
-    /// Directory containing SKILL.md or a host-defined identifier for a built-in.
-    pub path: String,
-    pub global: bool,
-    pub writable: bool,
-    /// Paths of files alongside SKILL.md, including the skill directory.
-    pub supporting_files: Vec<String>,
-    pub properties: std::collections::HashMap<String, serde_json::Value>,
-}
-
-fn skill_argument_names(skill: &Skill) -> Vec<String> {
+fn skill_argument_names(skill: &SourceEntry) -> Vec<String> {
     skill
         .properties
         .get("arguments")
@@ -54,7 +34,7 @@ fn skill_argument_names(skill: &Skill) -> Vec<String> {
 }
 
 /// Returns skill content with optional argument substitution.
-pub fn skill_content_with_args(skill: &Skill, args: Option<&str>) -> Result<String> {
+pub fn skill_content_with_args(skill: &SourceEntry, args: Option<&str>) -> Result<String> {
     let content = if let Some(args) = args {
         apply_skill_arguments(&skill.content, args, &skill_argument_names(skill))?
     } else {
@@ -65,12 +45,8 @@ pub fn skill_content_with_args(skill: &Skill, args: Option<&str>) -> Result<Stri
 }
 
 /// Formats a loaded skill using caller-supplied, postprocessed content.
-pub fn loaded_skill_context(skill: &Skill, content: &str) -> String {
-    let kind = match skill.kind {
-        SkillKind::Filesystem => "skill",
-        SkillKind::Builtin => "builtin skill",
-    };
-    let title = format!("{} ({kind})", skill.name);
+pub fn loaded_skill_context(skill: &SourceEntry, content: &str) -> String {
+    let title = format!("{} ({})", skill.name, skill.source_type);
     let mut output = format!(
         "# Loaded Skill: {title}\n\n{}\n\n## Content\n\n{}\n",
         skill.description, content

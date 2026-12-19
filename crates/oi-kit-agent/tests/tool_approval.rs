@@ -19,6 +19,7 @@ use oi_kit_provider_types::conversation::{
 };
 use oi_kit_provider_types::permission::Permission;
 use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock, ErrorData};
+use rmcp::object;
 use serde_json::json;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -611,6 +612,54 @@ async fn always_allowing_a_gated_call_allows_it_once_after_a_reload() -> Result<
         approval.told(),
         vec![("c".to_string(), Permission::AllowOnce)]
     );
+    Ok(())
+}
+
+#[derive(Default)]
+struct WritePrepApproval {
+    prepared: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl ToolApproval<()> for WritePrepApproval {
+    async fn check(
+        &self,
+        _session: &(),
+        _conversation: &Conversation,
+        requests: &[&ToolRequest],
+    ) -> Result<Vec<ApprovalDecision>> {
+        Ok(requests.iter().map(|_| ApprovalDecision::Allow).collect())
+    }
+
+    async fn prepare_confirmation(
+        &self,
+        _session: &(),
+        request: &ToolRequest,
+        call: &CallToolRequestParams,
+    ) -> Result<()> {
+        if call.name == "write" {
+            self.prepared.lock().unwrap().push(request.id.clone());
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn gate_generated_write_confirmations_prepare_the_destination() -> Result<()> {
+    let approval = Arc::new(WritePrepApproval::default());
+    run(
+        &ToolApprovalOperation::new(approval.clone()).with_gate(Arc::new(FakeGate(&["w"]))),
+        vec![
+            kickoff(),
+            Message::assistant().with_tool_request(
+                "w",
+                Ok(CallToolRequestParams::new("write")
+                    .with_arguments(object!({ "path": "/tmp/example.txt" }))),
+            ),
+        ],
+    )
+    .await?;
+    assert_eq!(*approval.prepared.lock().unwrap(), vec!["w".to_string()]);
     Ok(())
 }
 
