@@ -399,6 +399,7 @@ mod tests {
         .unwrap();
         GooseCredentialStore {
             name: name.to_string(),
+            resource_url: None,
             config: Box::leak(Box::new(config)),
             lock_dir: directory.path().join("oauth"),
         }
