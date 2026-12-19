@@ -650,7 +650,9 @@ impl Scheduler {
     }
 
     pub async fn run_now(&self, sched_id: &str) -> Result<String, SchedulerError> {
-        let (result_tx, result_rx) = tokio::sync::oneshot::channel();
+        let (result_tx, result_rx) = tokio::sync::oneshot::channel::<
+            Result<(JobExecution, Result<(), SchedulerError>), SchedulerError>,
+        >();
         let jobs = self.jobs.clone();
         let running_tasks = self.running_tasks.clone();
         let storage_path = self.storage_path.clone();
@@ -741,8 +743,7 @@ impl Scheduler {
 
         let (result, persisted) = result_rx
             .await
-            .map_err(|e| SchedulerError::SchedulerInternalError(e.to_string()))?;
-        let (result, persisted) = persisted?;
+            .map_err(|e| SchedulerError::SchedulerInternalError(e.to_string()))??;
         persisted?;
 
         match result.status {
