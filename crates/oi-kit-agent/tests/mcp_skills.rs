@@ -252,6 +252,34 @@ impl ExtensionHost<Config> for Servers {
     }
 }
 
+struct ColonFileSkills;
+
+#[async_trait]
+impl SkillSource<()> for ColonFileSkills {
+    async fn skills(&self, _session: &()) -> Result<Vec<Skill>> {
+        Ok(vec![Skill {
+            kind: SkillKind::Filesystem,
+            name: "billing".to_string(),
+            description: "Billing references".to_string(),
+            content: "Billing body.".to_string(),
+            path: "/skills/billing".to_string(),
+            global: false,
+            writable: false,
+            supporting_files: vec!["/skills/billing/references/foo::Bar.md".to_string()],
+            properties: HashMap::new(),
+        }])
+    }
+
+    async fn read_supporting_file(&self, skill: &Skill, relative_path: &Path) -> Result<String> {
+        match relative_path.to_str() {
+            Some("references/foo::Bar.md") if skill.name == "billing" => {
+                Ok("local colon filename body".to_string())
+            }
+            _ => anyhow::bail!("unexpected read of {}", relative_path.display()),
+        }
+    }
+}
+
 struct LocalSkills;
 
 #[async_trait]
@@ -319,15 +347,22 @@ async fn lease(
     (manager, lease)
 }
 
-fn operation(client: SkillClient) -> McpSkillsOperation<'static, (), Config> {
+fn operation_with_local<L>(client: SkillClient, local: L) -> McpSkillsOperation<'static, (), Config>
+where
+    L: SkillSource<()> + Send + Sync + 'static,
+{
     McpSkillsOperation::new(
-        SkillOperation::new(Arc::new(LocalSkills)),
+        SkillOperation::new(Arc::new(local)),
         Arc::new(Host {
             manager: manager(&[("acme", client)]),
             configs: vec![Config("acme")],
             confirm_all: false,
         }),
     )
+}
+
+fn operation(client: SkillClient) -> McpSkillsOperation<'static, (), Config> {
+    operation_with_local(client, LocalSkills)
 }
 
 fn emitter() -> Emitter {
@@ -608,6 +643,47 @@ async fn the_loaded_entry_comes_from_the_verified_manifest() {
     assert!(!is_error, "{text}");
     assert!(text.contains("Billing workflow"));
     assert!(!text.contains("Stale listing"));
+}
+
+#[tokio::test]
+async fn local_supporting_files_with_colons_in_the_filename_stay_on_the_local_loader() {
+    let client = SkillClient::new();
+    let operation = operation_with_local(client.clone(), ColonFileSkills);
+
+    let (_, (_, is_error, text)) =
+        loaded(&operation, vec![], "file", "billing/references/foo::Bar.md").await;
+
+    assert!(!is_error, "{text}");
+    assert!(text.contains("local colon filename body"), "{text}");
+    assert_eq!(client.reads.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn mcp_supporting_file_requests_stay_on_mcp_when_the_skill_identity_contains_colons() {
+    let client = SkillClient::new();
+    let operation = operation(client.clone());
+    let reads_before = client.reads.load(Ordering::SeqCst);
+
+    let (messages, _) = loaded(&operation, vec![], "load", "acme::billing").await;
+    let (_, (_, is_error, text)) =
+        loaded(&operation, messages, "notes", "acme::billing/notes.md").await;
+
+    assert!(!is_error, "{text}");
+    assert!(text.contains(NOTES), "{text}");
+    assert!(client.reads.load(Ordering::SeqCst) > reads_before);
+}
+
+#[tokio::test]
+async fn skill_uri_loads_with_colons_in_the_identity_stay_on_mcp() {
+    const URI_SKILL: &str = "acme::skill://acme/other/billing/SKILL.md";
+    let client = SkillClient::new().listing(&[]);
+    let operation = operation(client.clone());
+
+    let (_, (_, is_error, text)) = loaded(&operation, vec![], "uri", URI_SKILL).await;
+
+    assert!(!is_error, "{text}");
+    assert!(text.contains(MCP_SKILL_CONTEXT_MARKER), "{text}");
+    assert!(client.reads.load(Ordering::SeqCst) > 0);
 }
 
 #[tokio::test]

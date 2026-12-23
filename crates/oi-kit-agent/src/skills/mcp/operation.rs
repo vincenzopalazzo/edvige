@@ -105,12 +105,23 @@ fn load_params(request: &ToolRequest) -> Option<LoadSkillParams> {
     .ok()
 }
 
-/// Local skill names follow the Agent Skills naming rules, so `::` only
-/// appears in the origin-qualified names of skills served over MCP.
+/// Whether this `load_skill` request should be handled by the MCP loader.
+/// `::` marks an MCP origin only in the skill identity (`extension::skill`), not
+/// in supporting-file paths such as `billing/references/foo::Bar.md`.
+fn routes_to_mcp_loader(name: &str) -> bool {
+    if direct_skill_reference(name).is_some() {
+        return true;
+    }
+    let Some((extension, _)) = name.split_once("::") else {
+        return false;
+    };
+    !extension.is_empty() && !extension.contains('/')
+}
+
 fn mcp_load_name(request: &ToolRequest) -> Option<String> {
     load_params(request)
         .map(|params| params.name)
-        .filter(|name| name.contains("::"))
+        .filter(|name| routes_to_mcp_loader(name))
 }
 
 /// `name` reads a file of a skill published as `skill`.
